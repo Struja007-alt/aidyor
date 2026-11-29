@@ -1,43 +1,54 @@
-const KEY = "aidyor_cookie_consent";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { getConsent, setConsent, loadTrackers } from "@/lib/consent";
 
-export type Consent = "accepted" | "rejected" | null;
+export const CookieConsent = () => {
+  const [visible, setVisible] = useState(false);
 
-export const getConsent = (): Consent => {
-  try {
-    const v = localStorage.getItem(KEY);
-    return v === "accepted" || v === "rejected" ? v : null;
-  } catch {
-    return null;
-  }
-};
+  useEffect(() => {
+    const consent = getConsent();
+    if (consent === "accepted") loadTrackers();
+    else if (consent === null) setVisible(true);
+  }, []);
 
-export const setConsent = (value: "accepted" | "rejected") => {
-  try {
-    localStorage.setItem(KEY, value);
-  } catch {
-    // storage unavailable; choice applies for this session only
-  }
-};
+  if (!visible) return null;
 
-let loaded = false;
-
-/** Loads Google Analytics. Call only after the visitor accepts. */
-export const loadTrackers = () => {
-  if (loaded || typeof document === "undefined") return;
-  loaded = true;
-
-  // Google Analytics
-  const w = window as any;
-  w.dataLayer = w.dataLayer || [];
-  w.gtag = function () {
-    // eslint-disable-next-line prefer-rest-params
-    w.dataLayer.push(arguments);
+  const accept = () => {
+    setConsent("accepted");
+    loadTrackers();
+    setVisible(false);
   };
-  w.gtag("js", new Date());
-  w.gtag("config", "G-CC7WEBMELD");
 
-  const ga = document.createElement("script");
-  ga.async = true;
-  ga.src = "https://www.googletagmanager.com/gtag/js?id=G-CC7WEBMELD";
-  document.head.appendChild(ga);
+  const reject = () => {
+    setConsent("rejected");
+    setVisible(false);
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-label="Cookie consent"
+      className="fixed bottom-0 inset-x-0 z-[60] p-4"
+    >
+      <div className="container mx-auto max-w-3xl glass-card p-4 md:p-5 flex flex-col md:flex-row md:items-center gap-4 border border-border/60 bg-background/95 backdrop-blur-xl rounded-xl">
+        <p className="text-sm text-muted-foreground flex-1">
+          We use analytics and visitor-insight cookies to improve AIDYOR. They
+          only load if you accept. See our{" "}
+          <Link to="/cookie-policy" className="text-primary underline">
+            Cookie Policy
+          </Link>
+          .
+        </p>
+        <div className="flex gap-2 shrink-0">
+          <Button variant="outline" size="sm" onClick={reject}>
+            Reject
+          </Button>
+          <Button size="sm" onClick={accept}>
+            Accept
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 };
