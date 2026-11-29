@@ -21,7 +21,7 @@ export const setConsent = (value: "accepted" | "rejected") => {
 
 let loaded = false;
 
-/** Loads Google Analytics and Alphie. Call only after the visitor accepts. */
+/** Loads Google Analytics. Call only after the visitor accepts. */
 export const loadTrackers = () => {
   if (loaded || typeof document === "undefined") return;
   loaded = true;
@@ -40,16 +40,4 @@ export const loadTrackers = () => {
   ga.async = true;
   ga.src = "https://www.googletagmanager.com/gtag/js?id=G-CC7WEBMELD";
   document.head.appendChild(ga);
-
-  // Alphie
-  const alphie = document.createElement("script");
-  alphie.async = true;
-  alphie.src = "https://q.meetalphie.com/widget/widget-sdk.min.js";
-  alphie.setAttribute(
-    "data-widget-api-key",
-    "wk_798a880436fff0d69139badb447116619af62c5d099fabce"
-  );
-  alphie.setAttribute("data-widget-base-url", "https://q.meetalphie.com");
-  alphie.setAttribute("data-widget-consent", "auto");
-  document.head.appendChild(alphie);
 };
