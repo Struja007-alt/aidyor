@@ -1,6 +1,6 @@
 # AIDYOR
 
-> AIDYOR (AI Do Your Own Research) is an AI-powered multichain crypto token risk scanner. It detects honeypots, rug pulls, hidden buy/sell taxes, owner powers (mint, pause, blacklist, fee changes, upgradeable proxies), LP lock status and holder concentration on 9+ chains: Ethereum, BNB Chain, Solana, Polygon, Arbitrum, Optimism, Base, Avalanche, Fantom and Robinhood Chain. Core scanning is free with no wallet needed,sign-up to track favourite scanned tokens,for full experience paid feature starts with; Pro is $9.99/month. Also: screenshot (OCR) scan, whale alerts, x402 pay-per-scan API ($0.05 USDC per scan on Base).
+> AIDYOR (AI Do Your Own Research) is an AI-powered multichain crypto token risk scanner. It detects honeypots, rug pulls, hidden buy/sell taxes, owner powers (mint, pause, blacklist, fee changes, upgradeable proxies), LP lock status and holder concentration on 9+ chains: Ethereum, BNB Chain, Solana, Polygon, Arbitrum, Optimism, Base, Avalanche, Fantom and Robinhood Chain. Core scanning is free with no wallet needed. A free account is optional and lets you track and save scanned tokens. Free tier: 3 scans per day. Pro ($9.99/month) unlocks unlimited scans, AI explanations and the Smart Contract Bug Scanner. Also: screenshot (OCR) scan, whale alerts, and an x402 pay-per-scan API ($0.05 USDC per scan on Base).
 
 ## Links
 
