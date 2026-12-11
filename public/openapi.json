@@ -3,7 +3,7 @@
   "info": {
     "title": "AIDYOR Token Security Scan",
     "version": "1.0.0",
-    "description": "Pay-per-scan crypto token risk report (honeypot, rug-pull, scam indicators) across 9 chains."
+    "description": "Pay-per-scan crypto token security API. Takes a token contract address and chain and returns a JSON risk report with a 0-100 safety score covering honeypot, rug-pull, hidden-tax and scam indicators across 9 chains. Costs 0.05 USDC on Base per scan via x402."
   },
   "servers": [{ "url": "https://aidyor.app" }],
   "paths": {
@@ -11,17 +11,38 @@
       "get": {
         "operationId": "scanToken",
         "summary": "Scan a token contract for scam risk",
+        "description": "Returns a JSON risk report with a 0-100 safety score for a token contract. Checks honeypot behavior, rug-pull risk, hidden taxes and other scam indicators. Supported chains: Ethereum, BNB Chain, Solana, Polygon, Arbitrum, Base, Avalanche, Fantom, Optimism.",
         "x-payment-info": {
           "price": { "mode": "fixed", "currency": "USD", "amount": "0.05" },
           "protocols": [{ "x402": {} }]
         },
         "parameters": [
-          { "name": "address", "in": "query", "required": true, "schema": { "type": "string" } },
-          { "name": "chain", "in": "query", "schema": { "type": "string", "enum": ["ethereum","bsc","solana","polygon","arbitrum","base","avalanche","fantom","optimism"] } }
+          {
+            "name": "address",
+            "in": "query",
+            "required": true,
+            "description": "Token contract address to scan.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "chain",
+            "in": "query",
+            "required": true,
+            "description": "Blockchain the token is deployed on.",
+            "schema": {
+              "type": "string",
+              "enum": ["ethereum","bsc","solana","polygon","arbitrum","base","avalanche","fantom","optimism"]
+            }
+          }
         ],
         "responses": {
-          "200": { "description": "Risk report" },
-          "402": { "description": "Payment Required" }
+          "200": {
+            "description": "JSON risk report with a 0-100 safety score and scam indicators.",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "402": {
+            "description": "Payment Required. Pay 0.05 USDC on Base via x402, then retry the request."
+          }
         }
       }
     }
