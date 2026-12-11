@@ -1,7 +1,23 @@
 {
   "version": 1,
+  "name": "AIDYOR",
+  "description": "Crypto token security scan. Takes a token contract address and chain and returns a JSON risk report with a 0-100 safety score covering honeypot, rug-pull, hidden-tax and scam indicators across 9 chains: Ethereum, BNB Chain, Solana, Polygon, Arbitrum, Base, Avalanche, Fantom and Optimism. Required query parameters: address, chain.",
+  "instructions": "AIDYOR multichain token security scan. 0.05 USDC on Base per scan. Docs: https://aidyor.app/openapi.json",
   "resources": [
     "https://aidyor.app/api/x402/scan"
   ],
-  "instructions": "AIDYOR multichain token security scan. 0.05 USDC on Base per scan. Docs: https://aidyor.app/openapi.json"
+  "x402": {
+    "x402Version": 2,
+    "accepts": [
+      {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "amount": "50000",
+        "payTo": "0xa12Da9c013F0F22F35a2F7b3ce54A64a66c0f2A5",
+        "maxTimeoutSeconds": 60,
+        "extra": { "name": "USD Coin", "version": "2" }
+      }
+    ]
+  }
 }
