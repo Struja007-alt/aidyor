@@ -21,14 +21,14 @@
             "name": "address",
             "in": "query",
             "required": true,
-            "description": "Token contract address to scan.",
+            "description": "Token contract address to scan (EVM 0x... or Solana base58 mint).",
             "schema": { "type": "string" }
           },
           {
             "name": "chain",
             "in": "query",
-            "required": true,
-            "description": "Blockchain the token is deployed on.",
+            "required": false,
+            "description": "Blockchain network of the token.",
             "schema": {
               "type": "string",
               "enum": ["ethereum","bsc","solana","polygon","arbitrum","base","avalanche","fantom","optimism"]
