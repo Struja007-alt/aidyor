@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "resources": [
+    "https://aidyor.app/api/x402/scan"
+  ],
+  "instructions": "AIDYOR multichain token security scan. 0.05 USDC on Base per scan. Docs: https://aidyor.app/openapi.json"
+}
