@@ -2,17 +2,20 @@
 // x402 v2 paywall in front of AIDYOR's existing scan function.
 // Flow: no payment -> 402 (always) | payment -> validate input -> verify -> run scan -> settle (only if scan ok) -> 200 + PAYMENT-RESPONSE
 // Deploy with "Verify JWT" OFF (agents have no Supabase JWT).
-// Supports Coinbase CDP facilitator (mainnet) via Ed25519 API key, or keyless testnet facilitator.
-// v4: adds Bazaar discovery metadata + service metadata; 402 is returned even when input is missing (needed for Bazaar probing).
+// Primary facilitator: Coinbase CDP (mainnet, Ed25519 API key). Fallback: PayAI (keyless) if CDP auth/availability fails.
+// v5: facilitator fallback, real error passthrough (auth failure vs unavailable), failure logging.
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
 
-const FACILITATOR = env("X402_FACILITATOR_URL", "https://x402.org/facilitator"); // testnet only
+const FACILITATOR = env("X402_FACILITATOR_URL", "https://x402.org/facilitator"); // testnet only default
+// Fallback facilitator (no auth). Set X402_FALLBACK_FACILITATOR_URL=none to disable.
+const FALLBACK_RAW = env("X402_FALLBACK_FACILITATOR_URL", "https://facilitator.payai.network");
+const FALLBACK = FALLBACK_RAW.toLowerCase() === "none" || FALLBACK_RAW === FACILITATOR ? "" : FALLBACK_RAW;
 const PAY_TO = env("X402_PAY_TO");
 const NETWORK = env("X402_NETWORK", "eip155:84532"); // TESTNET default. Mainnet Base: eip155:8453
 const ASSET = env("X402_ASSET", "0x036CbD53842c5426634e7929541eC2318f3dCF7e"); // Base Sepolia USDC
 const PRICE_ATOMIC = env("X402_PRICE_ATOMIC", "50000"); // 6 decimals: 50000 = $0.05
-const EIP712_NAME = env("X402_EIP712_NAME", "USDC"); // mainnet is usually "USD Coin" - VERIFY
+const EIP712_NAME = env("X402_EIP712_NAME", "USDC"); // Base MAINNET USDC is "USD Coin" - set the secret!
 const EIP712_VERSION = env("X402_EIP712_VERSION", "2");
 const SCAN_FUNCTION = env("X402_SCAN_FUNCTION", "risk-orchestrator"); // verified: your real scan engine
 const SUPABASE_URL = env("SUPABASE_URL");
@@ -24,8 +27,9 @@ const PUBLIC_URL = env("X402_PUBLIC_URL", `${SUPABASE_URL}/functions/v1/x402-sca
 const ICON_URL = env("X402_ICON_URL");
 
 // Coinbase CDP credentials (only needed for the CDP facilitator)
-const CDP_KEY_ID = env("CDP_API_KEY_ID");
-const CDP_KEY_SECRET = env("CDP_API_KEY_SECRET"); // Ed25519 secret (base64), NOT an ECDSA PEM
+const CDP_KEY_ID = env("CDP_API_KEY_ID").trim();
+const CDP_KEY_SECRET = env("CDP_API_KEY_SECRET").trim(); // Ed25519 secret (base64), NOT an ECDSA PEM
+const CDP_HOST = "api.cdp.coinbase.com";
 
 const CHAINS = new Set([
   "ethereum", "bsc", "solana", "polygon", "arbitrum",
@@ -185,27 +189,114 @@ function paymentRequired(error?: string) {
   return json(body, 402, { "PAYMENT-REQUIRED": b64(body) });
 }
 
-async function facilitator(path: "verify" | "settle", payload: unknown, requirements: unknown) {
-  const url = new URL(`${FACILITATOR}/${path}`);
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (CDP_KEY_ID && CDP_KEY_SECRET && url.hostname === "api.cdp.coinbase.com") {
-    headers.Authorization = `Bearer ${await cdpJwt("POST", url)}`;
+// ---- Facilitator client with fallback ----
+type Path = "verify" | "settle";
+type Via = "primary" | "fallback";
+
+class FacilitatorError extends Error {
+  path: Path;
+  status: number; // 0 = network error / timeout / local signing failure
+  host: string;
+  constructor(path: Path, status: number, host: string, tag = "") {
+    super(`facilitator_${path}_${status}${tag ? `_${tag}` : ""}`);
+    this.path = path;
+    this.status = status;
+    this.host = host;
   }
-  const r = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      x402Version: 2,
-      paymentPayload: payload,
-      paymentRequirements: requirements,
-    }),
-  });
+}
+
+async function callFacilitator(
+  base: string,
+  path: Path,
+  payload: unknown,
+  requirements: unknown,
+): Promise<any> {
+  const url = new URL(`${base}/${path}`);
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+
+  if (url.hostname === CDP_HOST) {
+    try {
+      headers.Authorization = `Bearer ${await cdpJwt("POST", url)}`;
+    } catch (e) {
+      // Bad/missing key material: treat like an auth failure so fallback can kick in
+      console.error(`cdp jwt build failed (${path}): ${String(e)}`);
+      throw new FacilitatorError(path, 401, url.hostname, "jwt_build");
+    }
+  }
+
+  let r: Response;
+  try {
+    r = await fetch(url, {
+      method: "POST",
+      headers,
+      signal: AbortSignal.timeout(path === "settle" ? 25000 : 12000),
+      body: JSON.stringify({
+        x402Version: 2,
+        paymentPayload: payload,
+        paymentRequirements: requirements,
+      }),
+    });
+  } catch (e) {
+    console.error(`facilitator ${path} network error host=${url.hostname}: ${String(e)}`);
+    throw new FacilitatorError(path, 0, url.hostname, "network");
+  }
+
   if (!r.ok) {
-    console.error(`facilitator ${path} ${r.status}: ${(await r.text()).slice(0, 300)}`);
-    throw new Error(`facilitator_${path}_${r.status}`);
+    const body = (await r.text()).slice(0, 300);
+    console.error(
+      `facilitator ${path} ${r.status} host=${url.hostname} keyId=${CDP_KEY_ID.slice(0, 8)}…: ${body}`,
+    );
+    throw new FacilitatorError(path, r.status, url.hostname);
   }
   return await r.json();
 }
+
+// verify: fall back on auth failure, rate limit, 5xx, network error.
+// settle: fall back ONLY on 401/403 (nothing was submitted on-chain), never on 5xx/timeouts
+//         (the primary may have already broadcast the transfer; a second attempt could double-handle it).
+function canFallback(e: FacilitatorError): boolean {
+  if (e.path === "verify") {
+    return e.status === 0 || e.status === 401 || e.status === 403 || e.status === 429 || e.status >= 500;
+  }
+  return e.status === 401 || e.status === 403;
+}
+
+async function facilitator(
+  path: Path,
+  payload: unknown,
+  requirements: unknown,
+  prefer: Via,
+): Promise<{ data: any; via: Via }> {
+  if (prefer === "fallback" && FALLBACK) {
+    return { data: await callFacilitator(FALLBACK, path, payload, requirements), via: "fallback" };
+  }
+  try {
+    return { data: await callFacilitator(FACILITATOR, path, payload, requirements), via: "primary" };
+  } catch (e) {
+    if (e instanceof FacilitatorError && FALLBACK && canFallback(e)) {
+      console.warn(`facilitator ${path}: primary failed (${e.message}), trying fallback ${FALLBACK}`);
+      return { data: await callFacilitator(FALLBACK, path, payload, requirements), via: "fallback" };
+    }
+    throw e;
+  }
+}
+
+function facilitatorFailure(e: unknown, stage: "verify" | "settle") {
+  if (e instanceof FacilitatorError) {
+    const auth = e.status === 401 || e.status === 403;
+    return json(
+      {
+        error: auth ? "facilitator_auth_failed" : `${stage === "verify" ? "facilitator" : "settlement"}_unavailable`,
+        stage,
+        upstream_status: e.status,
+        upstream_host: e.host,
+      },
+      502,
+    );
+  }
+  return json({ error: `${stage === "verify" ? "facilitator" : "settlement"}_unavailable`, stage }, 502);
+}
+// -----------------------------------------
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
@@ -215,7 +306,7 @@ Deno.serve(async (req) => {
   if (NETWORK === "eip155:8453" && FACILITATOR.includes("x402.org")) {
     return json({ error: "server_misconfigured_network_facilitator" }, 500);
   }
-  if (FACILITATOR.includes("api.cdp.coinbase.com") && (!CDP_KEY_ID || !CDP_KEY_SECRET)) {
+  if (FACILITATOR.includes(CDP_HOST) && (!CDP_KEY_ID || !CDP_KEY_SECRET)) {
     return json({ error: "server_misconfigured_cdp_keys" }, 500);
   }
 
@@ -250,11 +341,13 @@ Deno.serve(async (req) => {
   const reqs = offerBody().accepts[0];
 
   // 3) Verify (read-only, nothing charged yet)
+  let via: Via = "primary";
   try {
-    const v = await facilitator("verify", payload, reqs);
-    if (!v.isValid) return paymentRequired(v.invalidReason ?? "invalid_payment");
+    const v = await facilitator("verify", payload, reqs, "primary");
+    via = v.via;
+    if (!v.data.isValid) return paymentRequired(v.data.invalidReason ?? "invalid_payment");
   } catch (e) {
-    return json({ error: "facilitator_unavailable", detail: String(e) }, 502);
+    return facilitatorFailure(e, "verify");
   }
 
   // 4) Run the real scan. If it fails we do NOT settle -> buyer is not charged.
@@ -276,12 +369,12 @@ Deno.serve(async (req) => {
   if (!scan.ok) return json({ error: "scan_failed", status: scan.status }, 502);
   const result = await scan.json();
 
-  // 5) Settle on-chain, then return result + receipt
+  // 5) Settle on-chain (same facilitator that verified), then return result + receipt
   try {
-    const s = await facilitator("settle", payload, reqs);
-    if (!s.success) return paymentRequired(s.errorReason ?? "settlement_failed");
-    return json(result, 200, { "PAYMENT-RESPONSE": b64(s) });
+    const s = await facilitator("settle", payload, reqs, via);
+    if (!s.data.success) return paymentRequired(s.data.errorReason ?? "settlement_failed");
+    return json(result, 200, { "PAYMENT-RESPONSE": b64(s.data) });
   } catch (e) {
-    return json({ error: "settlement_unavailable", detail: String(e) }, 502);
+    return facilitatorFailure(e, "settle");
   }
 });
