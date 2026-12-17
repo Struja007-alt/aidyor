@@ -4,6 +4,12 @@
 // Deploy with "Verify JWT" OFF (agents have no Supabase JWT).
 // Primary facilitator: Coinbase CDP (mainnet, Ed25519 API key). Fallback: PayAI (keyless) if CDP auth/availability fails.
 // v5: facilitator fallback, real error passthrough (auth failure vs unavailable), failure logging.
+// v6: Base Builder Code (ERC-8021) declaration via X402_BUILDER_CODE secret.
+
+import {
+  BUILDER_CODE,
+  declareBuilderCodeExtension,
+} from "npm:@x402/extensions@2.25.0/builder-code";
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
 
@@ -25,6 +31,8 @@ const SERVICE_KEY = env("SUPABASE_SERVICE_ROLE_KEY");
 const PUBLIC_URL = env("X402_PUBLIC_URL", `${SUPABASE_URL}/functions/v1/x402-scan`);
 // Optional icon (PNG/JPG/WebP/GIF, NOT svg), absolute https URL
 const ICON_URL = env("X402_ICON_URL");
+// Base Builder Code (bc_...), public value
+const APP_BUILDER_CODE = env("X402_BUILDER_CODE").trim();
 
 // Coinbase CDP credentials (only needed for the CDP facilitator)
 const CDP_KEY_ID = env("CDP_API_KEY_ID").trim();
@@ -97,6 +105,18 @@ const DISCOVERY = {
   },
 };
 // -------------------------------------------------------
+
+// A missing or malformed code must never break the paywall.
+function builderCodeExtension(): Record<string, unknown> {
+  if (!APP_BUILDER_CODE) return {};
+  try {
+    return { [BUILDER_CODE]: declareBuilderCodeExtension(APP_BUILDER_CODE) };
+  } catch (e) {
+    console.error(`invalid X402_BUILDER_CODE: ${String(e)}`);
+    return {};
+  }
+}
+const EXTENSIONS = { ...DISCOVERY, ...builderCodeExtension() };
 
 const b64 = (o: unknown) => btoa(JSON.stringify(o));
 
@@ -180,7 +200,7 @@ function offerBody(error?: string) {
       maxTimeoutSeconds: 60,
       extra: { name: EIP712_NAME, version: EIP712_VERSION },
     }],
-    extensions: DISCOVERY,
+    extensions: EXTENSIONS,
   };
 }
 
